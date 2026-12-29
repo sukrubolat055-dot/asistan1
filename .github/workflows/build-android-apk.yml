@@ -1,0 +1,53 @@
+name: Build TS10 Android Launcher APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      launcher_url:
+        description: 'TS10 Launcher baslangic URL (yayinlanmis HTTPS adresiniz)'
+        required: true
+        default: 'https://ais-pre-skaee2lhsjxretkoaguwsv-781172855765.europe-west3.run.app'
+  push:
+    paths:
+      - 'android-launcher/**'
+      - '.github/workflows/build-android-apk.yml'
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Sync app icon and launcher URL
+        run: |
+          mkdir -p android-launcher/app/src/main/res/mipmap-xxxhdpi
+          cp public/pwa-512x512.png android-launcher/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+          if [ -n "${{ github.event.inputs.launcher_url }}" ]; then
+            sed -i "s|LAUNCHER_URL_PLACEHOLDER|${{ github.event.inputs.launcher_url }}|g" android-launcher/app/src/main/res/values/strings.xml
+          else
+            sed -i "s|LAUNCHER_URL_PLACEHOLDER|https://ais-pre-skaee2lhsjxretkoaguwsv-781172855765.europe-west3.run.app|g" android-launcher/app/src/main/res/values/strings.xml
+          fi
+
+      - name: Build Debug APK
+        working-directory: android-launcher
+        run: gradle assembleDebug --no-daemon
+
+      - name: Upload TS10 Launcher APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: TS10-Gemini-Live-Launcher-APK
+          path: android-launcher/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

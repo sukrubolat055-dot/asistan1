@@ -1,0 +1,63 @@
+{
+  "packageId": "com.ts10.geminilive.launcher",
+  "host": "ais-pre-skaee2lhsjxretkoaguwsv-781172855765.europe-west3.run.app",
+  "name": "TS10 Gemini Live Launcher",
+  "launcherName": "TS10 Live",
+  "display": "standalone",
+  "themeColor": "#0A0D12",
+  "themeColorDark": "#0A0D12",
+  "navigationColor": "#0A0D12",
+  "navigationColorDark": "#0A0D12",
+  "navigationDividerColor": "#1E293B",
+  "navigationDividerColorDark": "#1E293B",
+  "backgroundColor": "#050B17",
+  "enableNotifications": true,
+  "startUrl": "/",
+  "iconUrl": "https://ais-pre-skaee2lhsjxretkoaguwsv-781172855765.europe-west3.run.app/pwa-512x512.png",
+  "maskableIconUrl": "https://ais-pre-skaee2lhsjxretkoaguwsv-781172855765.europe-west3.run.app/pwa-maskable-512x512.png",
+  "splashScreenFadeOutDuration": 250,
+  "signingKey": {
+    "path": "./android.keystore",
+    "alias": "ts10launcher"
+  },
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "shortcuts": [
+    {
+      "name": "Sesli Asistan",
+      "shortName": "Sesli",
+      "url": "/?voice=1",
+      "chosenIconUrl": "https://ais-pre-skaee2lhsjxretkoaguwsv-781172855765.europe-west3.run.app/pwa-192x192.png"
+    },
+    {
+      "name": "Navigasyon",
+      "shortName": "Harita",
+      "url": "/?screen=navigation",
+      "chosenIconUrl": "https://ais-pre-skaee2lhsjxretkoaguwsv-781172855765.europe-west3.run.app/pwa-192x192.png"
+    },
+    {
+      "name": "YouTube Müzik",
+      "shortName": "YT Müzik",
+      "url": "/?screen=youtube_music",
+      "chosenIconUrl": "https://ais-pre-skaee2lhsjxretkoaguwsv-781172855765.europe-west3.run.app/pwa-192x192.png"
+    },
+    {
+      "name": "OBD & Yakıt",
+      "shortName": "OBD",
+      "url": "/?screen=vehicle",
+      "chosenIconUrl": "https://ais-pre-skaee2lhsjxretkoaguwsv-781172855765.europe-west3.run.app/pwa-192x192.png"
+    }
+  ],
+  "generatorApp": "ts10-launcher-builder",
+  "webManifestUrl": "https://ais-pre-skaee2lhsjxretkoaguwsv-781172855765.europe-west3.run.app/manifest.webmanifest",
+  "fallbackType": "webview",
+  "features": {
+    "locationDelegation": {
+      "enabled": true
+    }
+  },
+  "orientation": "landscape",
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://ais-pre-skaee2lhsjxretkoaguwsv-781172855765.europe-west3.run.app/"
+}

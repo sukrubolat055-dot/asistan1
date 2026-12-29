@@ -1,0 +1,6 @@
+{
+  "name": "TS10 Gemini Live Asistan",
+  "description": "TS10 araç multimedya sistemi için direksiyon tuşuyla tetiklenen Gemini Live sesli asistan, müzik, navigasyon, radyo ve klima kontrol arayüzü.",
+  "requestFramePermissions": ["microphone", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
