@@ -13,6 +13,7 @@ import {
   type LiveServerMessage,
 } from '@google/genai';
 import {
+  ApkPreflightError,
   buildAndroidLauncherKit,
   buildCloudApk,
   buildIpkPackage,
@@ -603,10 +604,14 @@ async function startServer() {
       res.setHeader('Content-Length', String(result.buffer.length));
       res.send(result.buffer);
     } catch (err) {
+      if (err instanceof ApkPreflightError) {
+        res.status(400).json({ error: err.message });
+        return;
+      }
       const message =
         err instanceof Error ? err.message : 'APK paketi oluşturulurken beklenmeyen bir hata oluştu.';
       console.error('[/api/package/ts10-launcher.apk error]', err);
-      res.status(400).json({ error: message });
+      res.status(500).json({ error: message });
     }
   });
 
@@ -1168,7 +1173,7 @@ async function startServer() {
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false },
       appType: 'spa',
     });
     app.use(vite.middlewares);

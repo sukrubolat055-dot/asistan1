@@ -19,6 +19,13 @@ function resolveBaseUrl(requestOrigin?: string): string {
   return 'https://ais-pre-skaee2lhsjxretkoaguwsv-781172855765.europe-west3.run.app';
 }
 
+export class ApkPreflightError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ApkPreflightError';
+  }
+}
+
 export interface CloudApkResult {
   buffer: Buffer;
   filename: string;
@@ -35,10 +42,15 @@ export async function buildCloudApk(rawUrl?: string): Promise<CloudApkResult> {
   try {
     parsed = new URL(baseUrl);
   } catch {
-    throw new Error('Geçerli bir https:// uygulama adresi girin.');
+    throw new ApkPreflightError('Geçerli bir https:// uygulama adresi girin.');
   }
   if (parsed.protocol !== 'https:') {
-    throw new Error('APK oluşturmak için HTTPS ile başlayan yayınlanmış bir adres gereklidir.');
+    throw new ApkPreflightError('APK oluşturmak için HTTPS ile başlayan yayınlanmış bir adres gereklidir.');
+  }
+  if (parsed.hostname.startsWith('ais-dev-')) {
+    throw new ApkPreflightError(
+      'Önizleme (ais-dev) adresi oturum açma gerektirir. Önce uygulamayı Publish / Yayınla ile yayına alıp herkese açık adresi girin.'
+    );
   }
 
   const manifestUrl = `${parsed.origin}/manifest.webmanifest`;
@@ -53,20 +65,19 @@ export async function buildCloudApk(rawUrl?: string): Promise<CloudApkResult> {
       signal: AbortSignal.timeout(7000),
     });
     if (!check.ok) {
-      throw new Error(
+      throw new ApkPreflightError(
         `Yayınlanmış adres dışarıdan erişilemiyor (${check.status}). Önce uygulamayı Publish / Yayınla ile yayına alıp tekrar deneyin.`
       );
     }
     const contentType = check.headers.get('content-type') || '';
     if (contentType.includes('text/html')) {
-      throw new Error(
+      throw new ApkPreflightError(
         'Bu adres oturum açma sayfasına yönlendiriyor. Lütfen herkesin erişebildiği yayınlanmış uygulama adresini girin.'
       );
     }
   } catch (err) {
-    if (err instanceof Error && err.message.includes('Yayınlanmış')) throw err;
-    if (err instanceof Error && err.message.includes('oturum açma')) throw err;
-    throw new Error(
+    if (err instanceof ApkPreflightError) throw err;
+    throw new ApkPreflightError(
       'Belirtilen adresteki manifest dosyasına ulaşılamadı. Önce uygulamayı yayına alıp tekrar deneyin.'
     );
   }

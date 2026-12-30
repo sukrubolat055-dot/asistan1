@@ -33,6 +33,7 @@ interface YouTubeMusicViewProps {
   muted: boolean;
   voiceDucking: boolean;
   shuffleEnabled: boolean;
+  startSec?: number;
   onSearch: (query: string) => void;
   onPlayTrack: (track: YouTubeMusicTrack) => void;
   onTogglePlay: () => void;
@@ -58,6 +59,7 @@ export const YouTubeMusicView: React.FC<YouTubeMusicViewProps> = ({
   muted,
   voiceDucking,
   shuffleEnabled,
+  startSec = 0,
   onSearch,
   onPlayTrack,
   onTogglePlay,
@@ -193,8 +195,15 @@ export const YouTubeMusicView: React.FC<YouTubeMusicViewProps> = ({
                 ref={iframeRef}
                 src={`https://www.youtube-nocookie.com/embed/${activeTrack.id}?autoplay=${
                   isPlaying ? 1 : 0
-                }&enablejsapi=1&rel=0&modestbranding=1&playsinline=1`}
+                }&start=${Math.max(0, Math.floor(startSec))}&enablejsapi=1&rel=0&modestbranding=1&playsinline=1`}
                 title={activeTrack.title}
+                onLoad={() => {
+                  const effectiveVol = muted ? 0 : voiceDucking ? Math.round(volume * 0.16) : volume;
+                  sendPlayerCmd('setVolume', [effectiveVol]);
+                  if (isPlaying) {
+                    sendPlayerCmd('playVideo');
+                  }
+                }}
                 className="h-full w-full border-0"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                 allowFullScreen

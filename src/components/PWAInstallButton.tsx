@@ -33,9 +33,10 @@ export function PWAInstallButton({ theme, onNotify }: PWAInstallButtonProps) {
 
   const [guideOpen, setGuideOpen] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [apkUrl, setApkUrl] = useState<string>(() =>
-    typeof window !== 'undefined' ? window.location.origin : ''
-  );
+  const [apkUrl, setApkUrl] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    return window.location.origin.replace('//ais-dev-', '//ais-pre-');
+  });
   const [isBuildingApk, setIsBuildingApk] = useState(false);
   const [apkError, setApkError] = useState<string | null>(null);
 
@@ -54,15 +55,36 @@ export function PWAInstallButton({ theme, onNotify }: PWAInstallButtonProps) {
   };
 
   const handleGenerateApk = async () => {
-    const target = (apkUrl || launchUrl).trim();
-    if (!target) return;
+    const target = apkUrl.trim();
+    if (!target) {
+      setApkError('Lütfen yayınlanmış HTTPS uygulama adresini girin.');
+      return;
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(target);
+    } catch {
+      setApkError('Geçerli bir https:// uygulama adresi girin.');
+      return;
+    }
+    if (parsed.protocol !== 'https:') {
+      setApkError('APK oluşturmak için HTTPS ile başlayan yayınlanmış bir adres gereklidir.');
+      return;
+    }
+    if (parsed.hostname.startsWith('ais-dev-')) {
+      setApkError(
+        'Önizleme (ais-dev) adresi oturum açma gerektirir. Önce Publish / Yayınla ile yayına alıp herkese açık HTTPS adresini girin.'
+      );
+      return;
+    }
+
     setApkError(null);
     setIsBuildingApk(true);
     try {
       const res = await fetch('/api/package/ts10-launcher.apk', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: target }),
+        body: JSON.stringify({ url: parsed.origin }),
       });
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { error?: string };

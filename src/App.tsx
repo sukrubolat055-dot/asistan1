@@ -81,6 +81,11 @@ const STORAGE_AVG_CONSUMPTION_KEY = 'ts10_avg_consumption_v1';
 const STORAGE_NOISE_MODE_KEY = 'ts10_noise_mode_v1';
 const STORAGE_SHUFFLE_KEY = 'ts10_shuffle_v1';
 const STORAGE_SAVED_ADDRESSES_KEY = 'ts10_saved_addresses_v1';
+const STORAGE_YT_LAST_TRACK_KEY = 'ts10_yt_last_track_v1';
+const STORAGE_YT_PROGRESS_KEY = 'ts10_yt_progress_sec_v1';
+const STORAGE_AUTO_YT_KEY = 'ts10_auto_yt_v1';
+const STORAGE_AUTO_RADARBOT_KEY = 'ts10_auto_radarbot_v1';
+const STORAGE_AUTO_HOME_KEY = 'ts10_auto_home_after_assistant_v1';
 
 function pickRandomIndex(length: number, excludeIndex: number): number {
   if (length <= 1) return 0;
@@ -263,12 +268,8 @@ export default function App() {
   const [radioFrequency, setRadioFrequency] = useState<number>(100.0);
   const [radioOn, setRadioOn] = useState<boolean>(false);
 
-  // YouTube Music state
+  // YouTube Music state (persists last track & resume position)
   const [ytSearchResults, setYtSearchResults] = useState<YouTubeMusicTrack[]>([]);
-  const [ytActiveTrack, setYtActiveTrack] = useState<YouTubeMusicTrack | null>(null);
-  const [ytIsSearching, setYtIsSearching] = useState<boolean>(false);
-  const [ytSearchError, setYtSearchError] = useState<string | null>(null);
-  const [ytLastQuery, setYtLastQuery] = useState<string>('');
   const [ytSavedTracks, setYtSavedTracks] = useState<YouTubeMusicTrack[]>(() => {
     try {
       const raw = localStorage.getItem(STORAGE_YT_SAVED_KEY);
@@ -281,6 +282,64 @@ export default function App() {
     }
     return [];
   });
+  const [ytActiveTrack, setYtActiveTrack] = useState<YouTubeMusicTrack | null>(() => {
+    try {
+      const rawLast = localStorage.getItem(STORAGE_YT_LAST_TRACK_KEY);
+      if (rawLast) {
+        const parsed = JSON.parse(rawLast) as YouTubeMusicTrack;
+        if (parsed && parsed.id) return parsed;
+      }
+      const rawSaved = localStorage.getItem(STORAGE_YT_SAVED_KEY);
+      if (rawSaved) {
+        const list = JSON.parse(rawSaved) as YouTubeMusicTrack[];
+        if (Array.isArray(list) && list[0]?.id) return list[0];
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  });
+  const [ytResumeStartSec, setYtResumeStartSec] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem(STORAGE_YT_PROGRESS_KEY));
+      if (Number.isFinite(saved) && saved > 0) return Math.floor(saved);
+    } catch {
+      // ignore
+    }
+    return 0;
+  });
+  const [ytIsSearching, setYtIsSearching] = useState<boolean>(false);
+  const [ytSearchError, setYtSearchError] = useState<string | null>(null);
+  const [ytLastQuery, setYtLastQuery] = useState<string>('');
+
+  // TS10 Startup & Assistant Automation Toggles (default ON per driver request)
+  const [autoYtMusic, setAutoYtMusic] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_AUTO_YT_KEY);
+      return saved ? saved === 'true' : true;
+    } catch {
+      return true;
+    }
+  });
+  const [autoRadarbot, setAutoRadarbot] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_AUTO_RADARBOT_KEY);
+      return saved ? saved === 'true' : true;
+    } catch {
+      return true;
+    }
+  });
+  const [autoHomeAfterAssistant, setAutoHomeAfterAssistant] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_AUTO_HOME_KEY);
+      return saved ? saved === 'true' : true;
+    } catch {
+      return true;
+    }
+  });
+  const ytProgressRef = useRef<number>(ytResumeStartSec);
+  const autoHomeTimerRef = useRef<number | null>(null);
+  const startupInitDoneRef = useRef<boolean>(false);
 
   // Navigation state (apply saved custom Ev / İş Yeri addresses)
   const [destinations, setDestinations] = useState<NavDestination[]>(() => {
@@ -567,6 +626,75 @@ export default function App() {
     }
   }, [shuffleEnabled]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_AUTO_YT_KEY, String(autoYtMusic));
+    } catch {
+      // ignore
+    }
+  }, [autoYtMusic]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_AUTO_RADARBOT_KEY, String(autoRadarbot));
+    } catch {
+      // ignore
+    }
+  }, [autoRadarbot]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_AUTO_HOME_KEY, String(autoHomeAfterAssistant));
+    } catch {
+      // ignore
+    }
+  }, [autoHomeAfterAssistant]);
+
+  useEffect(() => {
+    if (!ytActiveTrack) return;
+    try {
+      localStorage.setItem(STORAGE_YT_LAST_TRACK_KEY, JSON.stringify(ytActiveTrack));
+    } catch {
+      // ignore
+    }
+  }, [ytActiveTrack]);
+
+  // Continuously save YouTube Music approximate playback position for resume
+  useEffect(() => {
+    if (audioSource !== 'youtube_music' || !isPlaying || !ytActiveTrack) return;
+    const id = window.setInterval(() => {
+      ytProgressRef.current += 1;
+      if (ytProgressRef.current % 3 === 0) {
+        try {
+          localStorage.setItem(STORAGE_YT_PROGRESS_KEY, String(ytProgressRef.current));
+        } catch {
+          // ignore
+        }
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [audioSource, isPlaying, ytActiveTrack]);
+
+  const cancelAutoHome = useCallback(() => {
+    if (autoHomeTimerRef.current) {
+      window.clearTimeout(autoHomeTimerRef.current);
+      autoHomeTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleAutoHome = useCallback(
+    (delayMs = 1600) => {
+      if (!autoHomeAfterAssistant) return;
+      cancelAutoHome();
+      autoHomeTimerRef.current = window.setTimeout(() => {
+        setScreen('home');
+        setVoiceOpen(false);
+        autoHomeTimerRef.current = null;
+      }, delayMs);
+    },
+    [autoHomeAfterAssistant, cancelAutoHome]
+  );
+
   const toggleShuffle = useCallback(() => {
     setShuffleEnabled((prev) => {
       const next = !prev;
@@ -848,11 +976,19 @@ export default function App() {
     audioEngine.startTrack(list[safeIdx]);
   }, []);
 
-  const playYtTrack = useCallback((ytTrack: YouTubeMusicTrack) => {
+  const playYtTrack = useCallback((ytTrack: YouTubeMusicTrack, resumeSec = 0) => {
     audioEngine.stop();
     setRadioOn(false);
     setAudioSource('youtube_music');
     setYtActiveTrack(ytTrack);
+    setYtResumeStartSec(resumeSec);
+    ytProgressRef.current = resumeSec;
+    try {
+      localStorage.setItem(STORAGE_YT_LAST_TRACK_KEY, JSON.stringify(ytTrack));
+      localStorage.setItem(STORAGE_YT_PROGRESS_KEY, String(Math.floor(resumeSec)));
+    } catch {
+      // ignore
+    }
     setIsPlaying(true);
   }, []);
 
@@ -1538,6 +1674,7 @@ export default function App() {
   }, []);
 
   const toggleVoice = useCallback(async () => {
+    cancelAutoHome();
     setVoiceOpen(true);
     setVoiceError(null);
 
@@ -1582,6 +1719,13 @@ export default function App() {
           onToolCall: (name, args) => {
             const result = executeToolCall(name, args);
             audioEngine.playChime('confirm');
+            const staysOnScreen =
+              name === 'switch_screen' &&
+              typeof args.screen === 'string' &&
+              args.screen !== 'home';
+            if (!staysOnScreen) {
+              scheduleAutoHome(1700);
+            }
             return result;
           },
         },
@@ -1597,13 +1741,14 @@ export default function App() {
 
     liveClientRef.current.setNoiseMode(noiseMode);
     await liveClientRef.current.start(stateRef.current.selectedVoice, buildVehicleContext());
-  }, [addLog, buildVehicleContext, executeToolCall, noiseMode, stopVoice]);
+  }, [addLog, buildVehicleContext, cancelAutoHome, executeToolCall, noiseMode, scheduleAutoHome, stopVoice]);
 
   // Send typed text command (uses active Live session OR /api/command)
   const sendTextCommand = useCallback(
     async (text: string) => {
       const cleaned = text.trim();
       if (!cleaned) return;
+      cancelAutoHome();
       setVoiceOpen(true);
       setVoiceError(null);
       addLog('user', cleaned);
@@ -1635,10 +1780,21 @@ export default function App() {
         }
 
         if (Array.isArray(data.toolCalls) && data.toolCalls.length > 0) {
+          let stayOnTarget = false;
           for (const call of data.toolCalls) {
             executeToolCall(call.name, call.args || {});
+            if (
+              call.name === 'switch_screen' &&
+              typeof call.args?.screen === 'string' &&
+              call.args.screen !== 'home'
+            ) {
+              stayOnTarget = true;
+            }
           }
           audioEngine.playChime('confirm');
+          if (!stayOnTarget) {
+            scheduleAutoHome(1700);
+          }
         }
         if (data.reply) {
           addLog('assistant', data.reply);
@@ -1650,7 +1806,7 @@ export default function App() {
         setIsSendingText(false);
       }
     },
-    [addLog, buildVehicleContext, executeToolCall]
+    [addLog, buildVehicleContext, cancelAutoHome, executeToolCall, scheduleAutoHome]
   );
 
   // Flush final transcript line when live speaking ends
@@ -1770,13 +1926,64 @@ export default function App() {
     }
   }, [toggleVoice]);
 
-  // Cleanup audio & WS on unmount
+  // Startup automation: auto-resume YouTube Music + auto-launch Radarbot once per session
+  useEffect(() => {
+    if (startupInitDoneRef.current) return;
+    startupInitDoneRef.current = true;
+
+    const timer = window.setTimeout(() => {
+      // 1) Auto-resume YouTube Music from where it left off
+      if (autoYtMusic) {
+        const last = stateRef.current.ytActiveTrack || stateRef.current.ytSavedTracks[0];
+        if (last) {
+          setAudioSource('youtube_music');
+          setYtActiveTrack(last);
+          setIsPlaying(true);
+          showToast(
+            ytProgressRef.current > 3
+              ? `YT Müzik devam ediyor · ${last.title}`
+              : `YT Müzik başlatılıyor · ${last.title}`
+          );
+        } else {
+          void searchYouTubeMusic('Türkçe yol şarkıları mix', true);
+        }
+      }
+
+      // 2) Auto-launch Radarbot once per session (real intent on Android TS10)
+      if (autoRadarbot) {
+        let alreadyLaunched = false;
+        try {
+          alreadyLaunched = sessionStorage.getItem('ts10_radarbot_auto_done') === '1';
+          if (!alreadyLaunched) sessionStorage.setItem('ts10_radarbot_auto_done', '1');
+        } catch {
+          // ignore
+        }
+        if (!alreadyLaunched) {
+          const isAndroid = /Android/i.test(navigator.userAgent);
+          if (isAndroid) {
+            const anchor = document.createElement('a');
+            anchor.href = RADARBOT_ANDROID_INTENT;
+            anchor.rel = 'noopener noreferrer';
+            document.body.appendChild(anchor);
+            anchor.click();
+            document.body.removeChild(anchor);
+            showToast('Radarbot otomatik başlatılıyor...');
+          }
+        }
+      }
+    }, 650);
+
+    return () => window.clearTimeout(timer);
+  }, [autoRadarbot, autoYtMusic, searchYouTubeMusic, showToast]);
+
+  // Cleanup audio, auto-home timer & WS on unmount
   useEffect(() => {
     return () => {
+      cancelAutoHome();
       liveClientRef.current?.stop();
       audioEngine.stop();
     };
-  }, []);
+  }, [cancelAutoHome]);
 
   const handleUploadAudio = (file: File) => {
     const url = URL.createObjectURL(file);
@@ -1928,6 +2135,74 @@ export default function App() {
                     );
                   })}
                 </div>
+
+                {/* Startup & Assistant Automation toggles */}
+                <div className={`mt-2 pt-2 border-t space-y-1 ${activeTheme.borderClass}`}>
+                  <p className={`px-2.5 py-1 text-[11px] font-semibold ${activeTheme.textMuted}`}>
+                    Otomatik Başlatma
+                  </p>
+                  {[
+                    {
+                      label: 'Oto YouTube Müzik',
+                      sub: 'Kaldığı yerden çal',
+                      checked: autoYtMusic,
+                      toggle: () => {
+                        setAutoYtMusic((v) => {
+                          showToast(!v ? 'Oto YouTube Müzik açıldı' : 'Oto YouTube Müzik kapatıldı');
+                          return !v;
+                        });
+                      },
+                    },
+                    {
+                      label: 'Oto Radarbot',
+                      sub: 'Açılışta çalıştır',
+                      checked: autoRadarbot,
+                      toggle: () => {
+                        setAutoRadarbot((v) => {
+                          showToast(!v ? 'Oto Radarbot açıldı' : 'Oto Radarbot kapatıldı');
+                          return !v;
+                        });
+                      },
+                    },
+                    {
+                      label: 'İşlem → Ana Ekran',
+                      sub: 'Asistan sonrası dön',
+                      checked: autoHomeAfterAssistant,
+                      toggle: () => {
+                        setAutoHomeAfterAssistant((v) => {
+                          showToast(!v ? 'Otomatik ana ekran dönüşü açıldı' : 'Otomatik ana ekran dönüşü kapatıldı');
+                          return !v;
+                        });
+                      },
+                    },
+                  ].map((opt) => (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      onClick={opt.toggle}
+                      className={`w-full flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                        activeTheme.isDark ? 'hover:bg-white/[0.06]' : 'hover:bg-slate-100'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold truncate">{opt.label}</p>
+                        <p className={`text-[10px] truncate ${activeTheme.textMuted}`}>{opt.sub}</p>
+                      </div>
+                      <span
+                        className={`h-5 w-9 rounded-full p-0.5 transition-colors shrink-0 flex items-center ${
+                          opt.checked ? '' : activeTheme.isDark ? 'bg-white/15' : 'bg-slate-300'
+                        }`}
+                        style={opt.checked ? { backgroundColor: activeTheme.accentHex } : undefined}
+                      >
+                        <span
+                          className={`h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                            opt.checked ? 'translate-x-4' : 'translate-x-0'
+                          }`}
+                        />
+                      </span>
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
           </div>
@@ -1949,7 +2224,10 @@ export default function App() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setScreen(item.id)}
+                  onClick={() => {
+                    cancelAutoHome();
+                    setScreen(item.id);
+                  }}
                   className={`w-full min-h-[52px] rounded-xl flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer border ${
                     active
                       ? `${activeTheme.accentSoft} border`
@@ -1998,7 +2276,10 @@ export default function App() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setScreen(item.id)}
+                  onClick={() => {
+                    cancelAutoHome();
+                    setScreen(item.id);
+                  }}
                   className={`min-h-[38px] px-3 rounded-xl inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer border ${
                     active
                       ? `${activeTheme.accentSoft} border`
@@ -2131,6 +2412,7 @@ export default function App() {
             volume={volume}
             muted={muted}
             shuffleEnabled={shuffleEnabled}
+            startSec={ytResumeStartSec}
             voiceDucking={
               voiceStatus === 'listening' ||
               voiceStatus === 'speaking' ||
