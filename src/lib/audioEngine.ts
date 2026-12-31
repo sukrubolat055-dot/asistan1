@@ -60,6 +60,15 @@ export class Ts10AudioEngine {
     return this.ctx;
   }
 
+  public unlock(): boolean {
+    try {
+      const ctx = this.ensureContext();
+      return ctx.state === 'running' || ctx.state === 'suspended';
+    } catch {
+      return false;
+    }
+  }
+
   public setVolume(levelPercent: number, muted: boolean): void {
     this.currentVolume = Math.max(0, Math.min(1, levelPercent / 100));
     this.isMuted = muted;

@@ -20,15 +20,22 @@ import {
   Plus,
   AlertTriangle,
   Fuel,
+  Settings,
 } from 'lucide-react';
 import type {
   AssistantLogEntry,
+  BluetoothDeviceEntry,
+  BluetoothDeviceType,
   ClimateState,
   Contact,
   EqPreset,
+  GaugeStyle,
+  MapProvider,
   MusicTrack,
   NavCategory,
   NavDestination,
+  PermissionStateSummary,
+  PermissionStatusKind,
   PhoneState,
   RadioStation,
   ScreenId,
@@ -53,6 +60,7 @@ import {
   getExternalMapUrl,
   RADARBOT_ANDROID_INTENT,
   RADARBOT_GOLD_INTENT,
+  PLAY_STORE_ANDROID_INTENT,
 } from './data/ts10Data';
 import { audioEngine } from './lib/audioEngine';
 import { Elm327BleClient, createDemoObdSnapshot } from './lib/obdClient';
@@ -65,8 +73,17 @@ import { SteeringSetupView } from './components/SteeringSetupView';
 import { VoiceOverlay } from './components/VoiceOverlay';
 import { YouTubeMusicView } from './components/YouTubeMusicView';
 import { VehicleObdView } from './components/VehicleObdView';
+import { SettingsView } from './components/SettingsView';
+import { DeviceSetupModal } from './components/DeviceSetupModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import {
+  detectDeviceProfile,
+  getResolutionFrameStyle,
+  requestScreenWakeLock,
+  type DeviceProfile,
+  type ResolutionPreset,
+} from './lib/deviceOptimizer';
 
 const STORAGE_SWC_KEY = 'ts10_swc_bindings_v1';
 const STORAGE_VOICE_KEY = 'ts10_voice_name_v1';
@@ -86,6 +103,12 @@ const STORAGE_YT_PROGRESS_KEY = 'ts10_yt_progress_sec_v1';
 const STORAGE_AUTO_YT_KEY = 'ts10_auto_yt_v1';
 const STORAGE_AUTO_RADARBOT_KEY = 'ts10_auto_radarbot_v1';
 const STORAGE_AUTO_HOME_KEY = 'ts10_auto_home_after_assistant_v1';
+const STORAGE_CONTACTS_KEY = 'ts10_contacts_v1';
+const STORAGE_BT_DEVICES_KEY = 'ts10_bt_devices_v1';
+const STORAGE_GAUGE_STYLE_KEY = 'ts10_gauge_style_v1';
+const STORAGE_MAP_PROVIDER_KEY = 'ts10_map_provider_v1';
+const STORAGE_RESOLUTION_KEY = 'ts10_resolution_preset_v2';
+const STORAGE_DEVICE_SETUP_KEY = 'ts10_device_setup_done_v1';
 
 function pickRandomIndex(length: number, excludeIndex: number): number {
   if (length <= 1) return 0;
@@ -131,6 +154,7 @@ const NAV_ITEMS: Array<{ id: ScreenId; label: string; icon: typeof Home }> = [
   { id: 'phone', label: 'Telefon', icon: Phone },
   { id: 'climate', label: 'Klima', icon: Thermometer },
   { id: 'steering', label: 'Direksiyon', icon: Keyboard },
+  { id: 'settings', label: 'Ayarlar', icon: Settings },
 ];
 
 function nowTimeStr(): string {
@@ -380,8 +404,19 @@ export default function App() {
     seatHeaterPassenger: 0,
   });
 
-  // Phone state
-  const [contacts] = useState<Contact[]>(INITIAL_CONTACTS);
+  // Phone contacts (persisted in localStorage) & call state
+  const [contacts, setContacts] = useState<Contact[]>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_CONTACTS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Contact[];
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return INITIAL_CONTACTS;
+  });
   const [phoneState, setPhoneState] = useState<PhoneState>({
     activeCall: null,
     recentCalls: [
@@ -389,6 +424,115 @@ export default function App() {
       { id: 'r2', name: 'Ahmet Yılmaz', phone: '+90 533 219 45 90', time: 'Dün', type: 'outgoing' },
     ],
   });
+
+  // Gauge style, Map provider (Google Maps default), Bluetooth devices & Permissions
+  const [gaugeStyle, setGaugeStyle] = useState<GaugeStyle>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_GAUGE_STYLE_KEY) as GaugeStyle | null;
+      if (saved === 'oled' || saved === 'classic' || saved === 'sport' || saved === 'hud') {
+        return saved;
+      }
+    } catch {
+      // ignore
+    }
+    return 'oled';
+  });
+  const [mapProvider, setMapProvider] = useState<MapProvider>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_MAP_PROVIDER_KEY) as MapProvider | null;
+      if (saved === 'google' || saved === 'vector') return saved;
+    } catch {
+      // ignore
+    }
+    return 'google';
+  });
+  const [btDevices, setBtDevices] = useState<BluetoothDeviceEntry[]>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_BT_DEVICES_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as BluetoothDeviceEntry[];
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return [
+      {
+        id: 'bt-seed-1',
+        name: 'TS10 Car Audio',
+        type: 'audio',
+        connected: true,
+        lastConnectedAt: 'Bugün',
+      },
+    ];
+  });
+  const [userCoords, setUserCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [permissions, setPermissions] = useState<PermissionStateSummary>({
+    microphone:
+      typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getUserMedia === 'function'
+        ? 'prompt'
+        : 'unsupported',
+    geolocation:
+      typeof navigator !== 'undefined' && 'geolocation' in navigator ? 'prompt' : 'unsupported',
+    contacts:
+      typeof navigator !== 'undefined' && 'contacts' in navigator ? 'prompt' : 'unsupported',
+  });
+
+  // Dynamic device profile, adaptive resolution & first-run hardware setup
+  const [deviceProfile, setDeviceProfile] = useState<DeviceProfile>(() => detectDeviceProfile());
+  const [resolutionPreset, setResolutionPreset] = useState<ResolutionPreset>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_RESOLUTION_KEY) as ResolutionPreset | null;
+      if (
+        saved === 'auto' ||
+        saved === '1024x600' ||
+        saved === '1280x720' ||
+        saved === '1920x1080' ||
+        saved === '2000x1200'
+      ) {
+        return saved;
+      }
+    } catch {
+      // ignore
+    }
+    return '1280x720';
+  });
+  const [audioReady, setAudioReady] = useState<boolean>(false);
+  const [wakeLockActive, setWakeLockActive] = useState<boolean>(false);
+  const [deviceSetupOpen, setDeviceSetupOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(STORAGE_DEVICE_SETUP_KEY) !== '1';
+    } catch {
+      return false;
+    }
+  });
+
+  // Track real viewport/screen resize and apply eco/density attributes dynamically
+  useEffect(() => {
+    const updateProfile = () => {
+      const next = detectDeviceProfile();
+      setDeviceProfile(next);
+      document.documentElement.setAttribute('data-perf', next.perfProfile);
+      document.documentElement.setAttribute('data-density', next.density);
+    };
+    updateProfile();
+    window.addEventListener('resize', updateProfile);
+    window.addEventListener('orientationchange', updateProfile);
+    window.visualViewport?.addEventListener('resize', updateProfile);
+    return () => {
+      window.removeEventListener('resize', updateProfile);
+      window.removeEventListener('orientationchange', updateProfile);
+      window.visualViewport?.removeEventListener('resize', updateProfile);
+    };
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_RESOLUTION_KEY, resolutionPreset);
+    } catch {
+      // ignore
+    }
+  }, [resolutionPreset]);
 
   // Steering wheel (SWC) bindings
   const [swcBindings, setSwcBindings] = useState<SwcBinding[]>(() => {
@@ -651,6 +795,79 @@ export default function App() {
   }, [autoHomeAfterAssistant]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_CONTACTS_KEY, JSON.stringify(contacts));
+    } catch {
+      // ignore
+    }
+  }, [contacts]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_BT_DEVICES_KEY, JSON.stringify(btDevices));
+    } catch {
+      // ignore
+    }
+  }, [btDevices]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_MAP_PROVIDER_KEY, mapProvider);
+    } catch {
+      // ignore
+    }
+  }, [mapProvider]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_GAUGE_STYLE_KEY, gaugeStyle);
+    } catch {
+      // ignore
+    }
+    window.dispatchEvent(new CustomEvent('ts10-gauge-style', { detail: gaugeStyle }));
+  }, [gaugeStyle]);
+
+  // Listen for gauge style changes dispatched from DrivingCluster directly
+  useEffect(() => {
+    const onSync = (e: Event) => {
+      const next = (e as CustomEvent<GaugeStyle>).detail;
+      if (next === 'oled' || next === 'classic' || next === 'sport' || next === 'hud') {
+        setGaugeStyle(next);
+      }
+    };
+    window.addEventListener('ts10-gauge-style', onSync);
+    return () => window.removeEventListener('ts10-gauge-style', onSync);
+  }, []);
+
+  // Query live browser permission states for microphone & geolocation
+  useEffect(() => {
+    if (!('permissions' in navigator) || !navigator.permissions?.query) return;
+    let active = true;
+    const watchPerm = async (
+      name: 'microphone' | 'geolocation',
+      key: keyof PermissionStateSummary
+    ) => {
+      try {
+        const res = await navigator.permissions.query({ name: name as PermissionName });
+        if (!active) return;
+        const mapState = (s: PermissionState): PermissionStatusKind =>
+          s === 'granted' ? 'granted' : s === 'denied' ? 'denied' : 'prompt';
+        setPermissions((prev) => ({ ...prev, [key]: mapState(res.state) }));
+        res.onchange = () => {
+          setPermissions((prev) => ({ ...prev, [key]: mapState(res.state) }));
+        };
+      } catch {
+        // Browser may not support querying this permission name
+      }
+    };
+    void watchPerm('microphone', 'microphone');
+    void watchPerm('geolocation', 'geolocation');
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
     if (!ytActiveTrack) return;
     try {
       localStorage.setItem(STORAGE_YT_LAST_TRACK_KEY, JSON.stringify(ytActiveTrack));
@@ -728,6 +945,192 @@ export default function App() {
           : prev
       );
       showToast(`${kind === 'home' ? 'Ev' : 'İş Yeri'} adresi kaydedildi`);
+    },
+    [showToast]
+  );
+
+  // Real browser Microphone permission request
+  const requestMicrophonePermission = useCallback(async () => {
+    if (typeof navigator.mediaDevices?.getUserMedia !== 'function') {
+      setPermissions((p) => ({ ...p, microphone: 'unsupported' }));
+      showToast('Bu tarayıcı mikrofon erişimini desteklemiyor');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((t) => t.stop());
+      setPermissions((p) => ({ ...p, microphone: 'granted' }));
+      showToast('Mikrofon izni verildi');
+    } catch (err) {
+      const denied =
+        err instanceof DOMException &&
+        (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError');
+      setPermissions((p) => ({ ...p, microphone: denied ? 'denied' : 'prompt' }));
+      showToast(
+        denied
+          ? 'Mikrofon izni reddedildi · Tarayıcı ayarlarından açabilirsiniz'
+          : 'Mikrofon erişimi alınamadı'
+      );
+    }
+  }, [showToast]);
+
+  // Real browser Location / GPS permission request
+  const requestLocationPermission = useCallback(() => {
+    if (!('geolocation' in navigator)) {
+      setPermissions((p) => ({ ...p, geolocation: 'unsupported' }));
+      showToast('Bu cihaz konum servisini desteklemiyor');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setUserCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+        setPermissions((p) => ({ ...p, geolocation: 'granted' }));
+        showToast('Konum izni verildi · Google Maps güncellendi');
+      },
+      (err) => {
+        const denied = err.code === err.PERMISSION_DENIED;
+        setPermissions((p) => ({ ...p, geolocation: denied ? 'denied' : 'prompt' }));
+        showToast(
+          denied
+            ? 'Konum izni reddedildi · Tarayıcı ayarlarından açabilirsiniz'
+            : 'Konum bilgisi şu an alınamadı'
+        );
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 15000 }
+    );
+  }, [showToast]);
+
+  // Contacts CRUD + real Android Web Contact Picker import
+  const handleAddContact = useCallback(
+    (name: string, phone: string, relation: string) => {
+      const entry: Contact = {
+        id: `c-${Date.now()}`,
+        name: name.trim(),
+        phone: phone.trim(),
+        relation: relation || 'Diğer',
+      };
+      setContacts((prev) => [entry, ...prev]);
+      showToast(`Rehbere eklendi · ${entry.name}`);
+    },
+    [showToast]
+  );
+
+  const handleDeleteContact = useCallback(
+    (id: string) => {
+      setContacts((prev) => prev.filter((c) => c.id !== id));
+      showToast('Kişi rehberden silindi');
+    },
+    [showToast]
+  );
+
+  const importContactsFromDevice = useCallback(async () => {
+    const nav = navigator as Navigator & {
+      contacts?: {
+        select: (
+          props: string[],
+          options?: { multiple?: boolean }
+        ) => Promise<Array<{ name?: string[]; tel?: string[] }>>;
+      };
+    };
+    if (!nav.contacts?.select) {
+      setPermissions((p) => ({ ...p, contacts: 'unsupported' }));
+      showToast('Rehber aktarımı Android Chrome / TS10 cihazda desteklenir · Manuel ekleyebilirsiniz');
+      return;
+    }
+    try {
+      const picked = await nav.contacts.select(['name', 'tel'], { multiple: true });
+      setPermissions((p) => ({ ...p, contacts: 'granted' }));
+      if (!picked || picked.length === 0) return;
+      const imported: Contact[] = picked
+        .filter((item) => item.name?.[0] || item.tel?.[0])
+        .map((item, idx) => ({
+          id: `imp-${Date.now()}-${idx}`,
+          name: item.name?.[0] || 'Kişi',
+          phone: item.tel?.[0] || '',
+          relation: 'Telefon',
+        }));
+      if (imported.length > 0) {
+        setContacts((prev) => [...imported, ...prev]);
+        showToast(`${imported.length} kişi rehbere aktarıldı`);
+      }
+    } catch {
+      showToast('Rehber izni iptal edildi veya kullanılamıyor');
+    }
+  }, [showToast]);
+
+  // Bluetooth pairing via Web Bluetooth API + manual management
+  const pairBluetoothDevice = useCallback(async () => {
+    const nav = navigator as Navigator & {
+      bluetooth?: {
+        requestDevice: (opts: Record<string, unknown>) => Promise<{ id: string; name?: string }>;
+      };
+    };
+    if (!nav.bluetooth?.requestDevice) {
+      showToast('Bu tarayıcı Web Bluetooth taramasını desteklemiyor · Aşağıdan manuel ekleyin');
+      return;
+    }
+    try {
+      const device = await nav.bluetooth.requestDevice({
+        acceptAllDevices: true,
+        optionalServices: [
+          'battery_service',
+          'device_information',
+          '0000110b-0000-1000-8000-00805f9b34fb',
+          '0000fff0-0000-1000-8000-00805f9b34fb',
+        ],
+      });
+      const name = device.name || 'Bluetooth Cihaz';
+      const entry: BluetoothDeviceEntry = {
+        id: device.id || `bt-${Date.now()}`,
+        name,
+        type: /obd|elm/i.test(name) ? 'obd' : /audio|head|bud|jbl|sony/i.test(name) ? 'audio' : 'phone',
+        connected: true,
+        lastConnectedAt: nowTimeStr(),
+      };
+      setBtDevices((prev) => [entry, ...prev.filter((d) => d.id !== entry.id)]);
+      showToast(`Bluetooth eşleştirildi · ${name}`);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'NotFoundError') {
+        showToast('Bluetooth cihaz seçimi iptal edildi');
+      } else {
+        showToast('Bluetooth taraması başlatılamadı · Manuel ekleyebilirsiniz');
+      }
+    }
+  }, [showToast]);
+
+  const addManualBluetoothDevice = useCallback(
+    (name: string, type: BluetoothDeviceType) => {
+      const entry: BluetoothDeviceEntry = {
+        id: `bt-${Date.now()}`,
+        name,
+        type,
+        connected: true,
+        lastConnectedAt: nowTimeStr(),
+      };
+      setBtDevices((prev) => [entry, ...prev]);
+      showToast(`Bluetooth cihaz eklendi · ${name}`);
+    },
+    [showToast]
+  );
+
+  const toggleBluetoothConnect = useCallback(
+    (id: string) => {
+      setBtDevices((prev) =>
+        prev.map((d) => {
+          if (d.id !== id) return d;
+          const next = !d.connected;
+          showToast(next ? `Bağlandı · ${d.name}` : `Bağlantı kesildi · ${d.name}`);
+          return { ...d, connected: next, lastConnectedAt: nowTimeStr() };
+        })
+      );
+    },
+    [showToast]
+  );
+
+  const deleteBluetoothDevice = useCallback(
+    (id: string) => {
+      setBtDevices((prev) => prev.filter((d) => d.id !== id));
+      showToast('Bluetooth cihaz silindi');
     },
     [showToast]
   );
@@ -869,6 +1272,21 @@ export default function App() {
     },
     [showToast]
   );
+
+  const launchPlayStore = useCallback(() => {
+    const isAndroid = /Android/i.test(navigator.userAgent);
+    if (isAndroid) {
+      const anchor = document.createElement('a');
+      anchor.href = PLAY_STORE_ANDROID_INTENT;
+      anchor.rel = 'noopener noreferrer';
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      showToast('Google Play Store başlatılıyor...');
+    } else {
+      showToast('Google Play Store açılıyor...');
+    }
+  }, [showToast]);
 
   // Cleanup OBD on unmount
   useEffect(() => {
@@ -1510,6 +1928,7 @@ export default function App() {
           'climate',
           'vehicle',
           'steering',
+          'settings',
         ];
         const chosen = valid.includes(target) ? target : 'home';
         setScreen(chosen);
@@ -1639,6 +2058,11 @@ export default function App() {
           showToast(`${appId} başlatma ekranı açıldı`);
           return { ok: true, url };
         }
+        if (appId === 'play_store' || appId === 'playstore' || appId === 'google_play') {
+          launchPlayStore();
+          addLog('action', 'Google Play Store açıldı', name);
+          return { ok: true, launched: 'play_store' };
+        }
       }
 
       return { ok: false, error: `Bilinmeyen araç komutu: ${name}` };
@@ -1651,6 +2075,7 @@ export default function App() {
       handleNext,
       handlePrev,
       hangupCall,
+      launchPlayStore,
       launchRadarbot,
       navigateToQuery,
       playTrackByIndex,
@@ -2021,19 +2446,25 @@ export default function App() {
     swcBindings.find((b) => b.action === 'voice_toggle')?.keyLabel || 'Space';
 
   return (
-    <div
-      className={`h-screen w-screen overflow-hidden flex flex-col transition-colors duration-200 ${activeTheme.canvasBg} ${activeTheme.textPrimary}`}
-    >
-      {/* Dimmer overlay controlled by TS10 display brightness */}
+    <div className="h-[100dvh] w-screen overflow-hidden flex items-center justify-center bg-[#020408]">
       <div
-        className="pointer-events-none fixed inset-0 z-40 bg-black transition-opacity duration-200"
-        style={{ opacity: Math.max(0, (100 - brightness) / 145) }}
-      />
-
-      {/* Authentic Slim TS10 Top Status Bar */}
-      <header
-        className={`relative z-30 h-11 shrink-0 border-b px-3 sm:px-4 flex items-center justify-between gap-4 ${activeTheme.chromeBg} ${activeTheme.borderClass}`}
+        style={getResolutionFrameStyle(resolutionPreset)}
+        className={`relative overflow-hidden flex flex-col transition-colors duration-200 ${activeTheme.canvasBg} ${activeTheme.textPrimary} ${
+          resolutionPreset !== 'auto'
+            ? `border shadow-2xl ${activeTheme.borderClass}`
+            : ''
+        }`}
       >
+        {/* Dimmer overlay controlled by TS10 display brightness */}
+        <div
+          className="pointer-events-none absolute inset-0 z-40 bg-black transition-opacity duration-200"
+          style={{ opacity: Math.max(0, (100 - brightness) / 145) }}
+        />
+
+        {/* Authentic Slim TS10 Top Status Bar */}
+        <header
+          className={`relative z-30 h-10 shrink-0 border-b px-3 flex items-center justify-between gap-3 ${activeTheme.chromeBg} ${activeTheme.borderClass}`}
+        >
         {/* Left: Brand & Active Screen */}
         <div className="flex items-center gap-3 min-w-0">
           <button
@@ -2075,10 +2506,32 @@ export default function App() {
               </span>
             </button>
           )}
-          <div className={`hidden md:flex items-center gap-2 ${activeTheme.textMuted}`} aria-hidden="true">
-            <Bluetooth className="h-3.5 w-3.5" />
-            <Wifi className="h-3.5 w-3.5" />
-            <Satellite className="h-3.5 w-3.5" />
+          <div className={`hidden md:flex items-center gap-2 ${activeTheme.textMuted}`}>
+            <button
+              type="button"
+              onClick={() => setScreen('settings')}
+              title="Bluetooth ayarları"
+              className="cursor-pointer hover:opacity-100"
+            >
+              <Bluetooth
+                className={`h-3.5 w-3.5 ${
+                  btDevices.some((d) => d.connected) ? 'text-sky-400' : ''
+                }`}
+              />
+            </button>
+            <Wifi className="h-3.5 w-3.5" aria-hidden="true" />
+            <button
+              type="button"
+              onClick={requestLocationPermission}
+              title={userCoords ? 'GPS konumu aktif' : 'Konum izni iste'}
+              className="cursor-pointer"
+            >
+              <Satellite
+                className={`h-3.5 w-3.5 ${
+                  permissions.geolocation === 'granted' ? 'text-emerald-400' : ''
+                }`}
+              />
+            </button>
           </div>
 
           <PWAInstallButton theme={activeTheme} onNotify={showToast} />
@@ -2213,10 +2666,10 @@ export default function App() {
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* Authentic TS10 Left Vertical Driver Dock */}
         <aside
-          className={`hidden md:flex w-[78px] shrink-0 flex-col items-center justify-between py-2.5 border-r ${activeTheme.chromeBg} ${activeTheme.borderClass}`}
+          className={`hidden md:flex w-[70px] shrink-0 flex-col items-center justify-between py-1.5 border-r ${activeTheme.chromeBg} ${activeTheme.borderClass}`}
           aria-label="TS10 Sürücü Menüsü"
         >
-          <div className="flex flex-col items-center gap-1.5 w-full px-1.5 overflow-y-auto ts10-scroll">
+          <div className="flex flex-col items-center gap-1 w-full px-1 overflow-y-auto ts10-scroll">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active = screen === item.id;
@@ -2228,7 +2681,7 @@ export default function App() {
                     cancelAutoHome();
                     setScreen(item.id);
                   }}
-                  className={`w-full min-h-[52px] rounded-xl flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer border ${
+                  className={`w-full min-h-[46px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer border ${
                     active
                       ? `${activeTheme.accentSoft} border`
                       : 'border-transparent hover:bg-white/[0.06]'
@@ -2236,7 +2689,7 @@ export default function App() {
                   title={item.label}
                 >
                   <Icon
-                    className="h-[19px] w-[19px]"
+                    className="h-[17px] w-[17px]"
                     style={{
                       color: active
                         ? item.id === 'youtube_music'
@@ -2246,7 +2699,7 @@ export default function App() {
                     }}
                   />
                   <span
-                    className={`text-[10px] font-medium leading-none truncate max-w-[62px] ${
+                    className={`text-[9.5px] font-medium leading-none truncate max-w-[58px] ${
                       active ? '' : activeTheme.textMuted
                     }`}
                   >
@@ -2260,9 +2713,9 @@ export default function App() {
 
         {/* Active Infotainment Screen Container */}
         <main
-          className={`flex-1 min-w-0 min-h-0 overflow-y-auto ts10-scroll p-3 sm:p-4 ${
-            voiceOpen ? 'pb-48' : ''
-          }`}
+          className={`flex-1 min-w-0 min-h-0 ts10-scroll p-2.5 ${
+            screen === 'home' ? 'overflow-hidden' : 'overflow-y-auto'
+          } ${voiceOpen ? 'pb-48' : ''}`}
           onClick={() => {
             if (themePickerOpen) setThemePickerOpen(false);
           }}
@@ -2297,15 +2750,11 @@ export default function App() {
           {screen === 'home' && (
             <Ts10LauncherHome
               theme={activeTheme}
-              track={activeTrack}
-              isPlaying={isPlaying}
-              audioSource={audioSource}
-              activeStation={activeStation}
+              isYtPlaying={isPlaying && audioSource === 'youtube_music'}
               activeYtTrack={ytActiveTrack}
-              progressSec={progressSec}
+              hasYtQueue={ytSearchResults.length > 0 || ytSavedTracks.length > 0}
               activeDestination={activeDestination}
               allDestinations={destinations}
-              climate={climate}
               voiceStatus={voiceStatus}
               voiceKeyLabel={voiceKeyLabel}
               speedLimit={speedLimit}
@@ -2326,30 +2775,55 @@ export default function App() {
                   prev.speed === speed && prev.isOver === isOver ? prev : { speed, isOver }
                 );
               }}
-              onTogglePlay={togglePlay}
-              onNextTrack={handleNext}
-              onPrevTrack={handlePrev}
-              onSwitchScreen={setScreen}
-              onSelectSource={(src) => {
-                setAudioSource(src);
-                if (src === 'radio') {
-                  tuneRadio(radioFrequency, true);
-                } else if (src === 'music') {
-                  playTrackByIndex(activeTrackIndex);
-                } else if (src === 'youtube_music') {
-                  if (ytActiveTrack) {
-                    playYtTrack(ytActiveTrack);
+              onToggleYtPlay={() => {
+                if (audioSource !== 'youtube_music') {
+                  const pool = ytSearchResults.length > 0 ? ytSearchResults : ytSavedTracks;
+                  const target = ytActiveTrack || pool[0];
+                  if (target) {
+                    playYtTrack(target);
                   } else {
                     setScreen('youtube_music');
                   }
+                } else if (ytActiveTrack) {
+                  togglePlay();
+                } else {
+                  setScreen('youtube_music');
                 }
               }}
+              onNextYtTrack={() => {
+                const pool = ytSearchResults.length > 0 ? ytSearchResults : ytSavedTracks;
+                if (pool.length === 0) {
+                  setScreen('youtube_music');
+                  return;
+                }
+                const curIdx = pool.findIndex((t) => t.id === ytActiveTrack?.id);
+                const nextIdx = shuffleEnabled
+                  ? pickRandomIndex(pool.length, curIdx)
+                  : (curIdx + 1) % pool.length;
+                const next = pool[nextIdx];
+                playYtTrack(next);
+                showToast(`YT Müzik · ${next.title}`);
+              }}
+              onPrevYtTrack={() => {
+                const pool = ytSearchResults.length > 0 ? ytSearchResults : ytSavedTracks;
+                if (pool.length === 0) {
+                  setScreen('youtube_music');
+                  return;
+                }
+                const curIdx = pool.findIndex((t) => t.id === ytActiveTrack?.id);
+                const prevIdx = shuffleEnabled
+                  ? pickRandomIndex(pool.length, curIdx)
+                  : (curIdx - 1 + pool.length) % pool.length;
+                const prev = pool[prevIdx];
+                playYtTrack(prev);
+                showToast(`YT Müzik · ${prev.title}`);
+              }}
+              onSwitchScreen={setScreen}
               onSelectDestination={(dest) => {
                 setActiveDestination(dest);
                 showToast(`Rota · ${dest.name} (${dest.etaMin} dk)`);
               }}
               onTriggerVoice={() => void toggleVoice()}
-              onRunQuickPrompt={(prompt) => void sendTextCommand(prompt)}
               volume={volume}
               muted={muted}
               eqPreset={eqPreset}
@@ -2360,11 +2834,18 @@ export default function App() {
                 voiceStatus === 'speaking' ||
                 voiceStatus === 'connecting'
               }
-              onOpenVehicleTab={(tab) => {
-                setVehicleTab(tab);
-                setScreen('vehicle');
+              gaugeStyle={gaugeStyle}
+              mapProvider={mapProvider}
+              userCoords={userCoords}
+              onChangeGaugeStyle={(style) => {
+                setGaugeStyle(style);
+                showToast(`Kadran · ${style.toUpperCase()}`);
               }}
-              onLaunchRadarbot={() => launchRadarbot('free')}
+              onChangeMapProvider={(provider) => {
+                setMapProvider(provider);
+                showToast(provider === 'google' ? 'Google Maps seçildi' : 'TS10 Harita seçildi');
+              }}
+              onRequestLocationPermission={requestLocationPermission}
             />
           )}
 
@@ -2458,6 +2939,10 @@ export default function App() {
             darkMode={darkMode}
             destinations={destinations}
             activeDestination={activeDestination}
+            mapProvider={mapProvider}
+            userCoords={userCoords}
+            onChangeMapProvider={setMapProvider}
+            onRequestLocation={requestLocationPermission}
             onSelectDestination={(dest) => {
               setActiveDestination(dest);
               showToast(`Rota · ${dest.name}`);
@@ -2506,6 +2991,7 @@ export default function App() {
             darkMode={darkMode}
             contacts={contacts}
             phoneState={phoneState}
+            contactsPermissionState={permissions.contacts}
             onCall={(name, phone) => {
               startCall(name, phone);
               showToast(`Aranıyor · ${name}`);
@@ -2514,6 +3000,9 @@ export default function App() {
               hangupCall();
               showToast('Arama kapatıldı');
             }}
+            onAddContact={handleAddContact}
+            onDeleteContact={handleDeleteContact}
+            onImportContactsFromDevice={() => void importContactsFromDevice()}
           />
         )}
 
@@ -2584,12 +3073,98 @@ export default function App() {
             }}
           />
         )}
+
+        {screen === 'settings' && (
+          <SettingsView
+            theme={activeTheme}
+            themeId={ts10ThemeId}
+            gaugeStyle={gaugeStyle}
+            mapProvider={mapProvider}
+            brightness={brightness}
+            permissions={permissions}
+            userCoords={userCoords}
+            btDevices={btDevices}
+            homeAddress={destinations.find((d) => d.category === 'home')?.address || ''}
+            workAddress={destinations.find((d) => d.category === 'work')?.address || ''}
+            autoYtMusic={autoYtMusic}
+            autoRadarbot={autoRadarbot}
+            autoHomeAfterAssistant={autoHomeAfterAssistant}
+            speedLimit={speedLimit}
+            speedAlertEnabled={speedAlertEnabled}
+            selectedVoice={selectedVoice}
+            voiceOptions={VOICE_OPTIONS}
+            noiseMode={noiseMode}
+            deviceProfile={deviceProfile}
+            resolutionPreset={resolutionPreset}
+            onSelectResolution={(preset) => {
+              setResolutionPreset(preset);
+              showToast(preset === 'auto' ? 'Çözünürlük · Cihaza göre otomatik' : `Çözünürlük · ${preset.replace('x', '×')}`);
+            }}
+            onOpenHardwareSetup={() => setDeviceSetupOpen(true)}
+            onSelectTheme={(id) => {
+              setTs10ThemeId(id);
+              showToast(`Tema · ${TS10_THEMES[id].name}`);
+            }}
+            onChangeGaugeStyle={(style) => {
+              setGaugeStyle(style);
+              showToast(`Kadran · ${style.toUpperCase()}`);
+            }}
+            onChangeMapProvider={(provider) => {
+              setMapProvider(provider);
+              showToast(provider === 'google' ? 'Google Maps seçildi' : 'TS10 Harita seçildi');
+            }}
+            onBrightnessChange={setBrightness}
+            onRequestMicrophone={() => void requestMicrophonePermission()}
+            onRequestLocation={requestLocationPermission}
+            onImportContacts={() => void importContactsFromDevice()}
+            onPairBluetooth={() => void pairBluetoothDevice()}
+            onAddManualBluetooth={addManualBluetoothDevice}
+            onToggleBluetoothConnect={toggleBluetoothConnect}
+            onDeleteBluetooth={deleteBluetoothDevice}
+            onSavePlaceAddress={handleSavePlaceAddress}
+            onToggleAutoYt={() =>
+              setAutoYtMusic((v) => {
+                showToast(!v ? 'Oto YouTube Müzik açıldı' : 'Oto YouTube Müzik kapatıldı');
+                return !v;
+              })
+            }
+            onToggleAutoRadarbot={() =>
+              setAutoRadarbot((v) => {
+                showToast(!v ? 'Oto Radarbot açıldı' : 'Oto Radarbot kapatıldı');
+                return !v;
+              })
+            }
+            onToggleAutoHome={() =>
+              setAutoHomeAfterAssistant((v) => {
+                showToast(!v ? 'Otomatik ana ekran dönüşü açıldı' : 'Otomatik ana ekran dönüşü kapatıldı');
+                return !v;
+              })
+            }
+            onChangeSpeedLimit={(limit) => {
+              setSpeedLimit(Math.max(30, Math.min(180, Math.round(limit))));
+            }}
+            onToggleSpeedAlert={() =>
+              setSpeedAlertEnabled((v) => {
+                showToast(!v ? 'Hız uyarısı açıldı' : 'Hız uyarısı kapatıldı');
+                return !v;
+              })
+            }
+            onSelectVoice={(voiceId) => {
+              setSelectedVoice(voiceId);
+              showToast(`Ses tonu · ${voiceId}`);
+            }}
+            onChangeNoiseMode={(mode) => {
+              setNoiseMode(mode);
+              showToast(`Gürültü engelleme · ${mode === 'high' ? 'Yüksek' : mode === 'normal' ? 'Normal' : 'Kapalı'}`);
+            }}
+          />
+        )}
         </main>
       </div>
 
       {/* Persistent TS10 Bottom Climate, Volume & Steering Wheel Gemini Live Dock */}
       <footer
-        className={`relative z-30 h-[62px] shrink-0 border-t px-3 sm:px-5 flex items-center justify-between gap-2 ${activeTheme.chromeBg} ${activeTheme.borderClass}`}
+        className={`relative z-30 h-14 shrink-0 border-t px-3 sm:px-4 flex items-center justify-between gap-2 ${activeTheme.chromeBg} ${activeTheme.borderClass}`}
         aria-label="TS10 Alt Kontrol Çubuğu"
       >
         {/* Driver Temp */}
@@ -2794,8 +3369,50 @@ export default function App() {
         }}
       />
 
+      {/* First-run / on-demand Device Optimization & Hardware Setup Wizard */}
+      {deviceSetupOpen && (
+        <DeviceSetupModal
+          theme={activeTheme}
+          profile={deviceProfile}
+          resolutionPreset={resolutionPreset}
+          permissions={permissions}
+          audioReady={audioReady}
+          wakeLockActive={wakeLockActive}
+          onSelectResolution={(preset) => {
+            setResolutionPreset(preset);
+            showToast(preset === 'auto' ? 'Çözünürlük · Cihaza göre otomatik' : `Çözünürlük · ${preset.replace('x', '×')}`);
+          }}
+          onInitializeAudio={() => {
+            const ok = audioEngine.unlock();
+            setAudioReady(ok);
+            if (ok) showToast('Ses sistemi hazırlandı');
+            return ok;
+          }}
+          onRequestMicrophone={requestMicrophonePermission}
+          onRequestLocation={requestLocationPermission}
+          onRequestWakeLock={async () => {
+            const ok = await requestScreenWakeLock();
+            setWakeLockActive(ok);
+            showToast(ok ? 'Sürüşte ekran açık tutma aktif' : 'Wake Lock bu cihazda desteklenmiyor');
+            return ok;
+          }}
+          onPairBluetooth={() => void pairBluetoothDevice()}
+          onImportContacts={() => void importContactsFromDevice()}
+          onComplete={() => {
+            try {
+              localStorage.setItem(STORAGE_DEVICE_SETUP_KEY, '1');
+            } catch {
+              // ignore
+            }
+            setDeviceSetupOpen(false);
+            showToast(`${deviceProfile.platformLabel} için optimize edildi`);
+          }}
+        />
+      )}
+
       {/* Offline status indicator */}
       <OfflineIndicator />
+      </div>
     </div>
   );
 }

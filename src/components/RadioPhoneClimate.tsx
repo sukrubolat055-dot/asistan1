@@ -14,8 +14,13 @@ import {
   Moon,
   Flame,
   Repeat,
+  UserPlus,
+  Trash2,
+  Contact2,
+  X,
+  Check,
 } from 'lucide-react';
-import type { ClimateState, Contact, PhoneState, RadioStation } from '../types/ts10';
+import type { ClimateState, Contact, PermissionStatusKind, PhoneState, RadioStation } from '../types/ts10';
 
 /* ================= RADIO VIEW ================= */
 interface RadioViewProps {
@@ -166,55 +171,195 @@ interface PhoneViewProps {
   darkMode: boolean;
   contacts: Contact[];
   phoneState: PhoneState;
+  contactsPermissionState: PermissionStatusKind;
   onCall: (name: string, number: string) => void;
   onHangup: () => void;
+  onAddContact: (name: string, phone: string, relation: string) => void;
+  onDeleteContact: (id: string) => void;
+  onImportContactsFromDevice: () => void;
 }
 
 export const PhoneView: React.FC<PhoneViewProps> = ({
   darkMode,
   contacts,
   phoneState,
+  contactsPermissionState,
   onCall,
   onHangup,
+  onAddContact,
+  onDeleteContact,
+  onImportContactsFromDevice,
 }) => {
   const [dial, setDial] = useState('');
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newPhone, setNewPhone] = useState('');
+  const [newRelation, setNewRelation] = useState('Aile');
+
   const surface = darkMode
     ? 'bg-[#121821] border-white/[0.08] text-slate-100'
     : 'bg-white border-slate-200 text-slate-900';
   const muted = darkMode ? 'text-slate-400' : 'text-slate-500';
   const digits = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
 
+  const handleAddSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newName.trim() || !newPhone.trim()) return;
+    onAddContact(newName.trim(), newPhone.trim(), newRelation);
+    setNewName('');
+    setNewPhone('');
+    setNewRelation('Aile');
+    setShowAddForm(false);
+  };
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
       {/* Contacts */}
       <div className={`lg:col-span-7 flex flex-col rounded-2xl border p-5 ${surface}`}>
-        <div className="mb-4">
-          <h2 className="text-base font-semibold">Rehber ve Hızlı Arama</h2>
-          <p className={`text-xs ${muted}`}>&quot;Eşimi ara&quot; veya &quot;Ahmet&apos;i ara&quot; diyerek sesle arama yapabilirsiniz</p>
+        <div className="mb-4 flex flex-wrap items-start justify-between gap-2.5">
+          <div>
+            <h2 className="text-base font-semibold">Rehber ve Hızlı Arama</h2>
+            <p className={`text-xs ${muted}`}>
+              Cihaz rehberinden kişi aktarın veya manuel yeni kişi ekleyin
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onImportContactsFromDevice}
+              className={`min-h-[38px] px-3 rounded-xl inline-flex items-center gap-1.5 text-xs font-semibold border cursor-pointer transition-colors ${
+                contactsPermissionState === 'granted'
+                  ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-400'
+                  : darkMode
+                    ? 'bg-white/[0.05] hover:bg-white/[0.11] border-white/10 text-slate-200'
+                    : 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-800'
+              }`}
+              title="Telefon rehberine erişim izni iste ve kişi içe aktar"
+            >
+              <Contact2 className="h-3.5 w-3.5" />
+              <span>Rehber İzni</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowAddForm((v) => !v)}
+              className="min-h-[38px] px-3 rounded-xl inline-flex items-center gap-1.5 text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 cursor-pointer"
+            >
+              <UserPlus className="h-3.5 w-3.5" />
+              <span>Kişi Ekle</span>
+            </button>
+          </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {/* Add contact inline form */}
+        {showAddForm && (
+          <form
+            onSubmit={handleAddSubmit}
+            className={`mb-4 rounded-xl border p-3.5 space-y-2.5 ${
+              darkMode ? 'bg-[#0A0E14] border-sky-400/35' : 'bg-sky-50/70 border-sky-300'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold">Yeni Rehber Kaydı</span>
+              <button
+                type="button"
+                onClick={() => setShowAddForm(false)}
+                className={`h-6 w-6 rounded-md flex items-center justify-center cursor-pointer ${muted}`}
+                aria-label="Formu kapat"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input
+                type="text"
+                autoFocus
+                required
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="Ad Soyad"
+                className={`min-h-[40px] px-3 rounded-lg border text-xs focus:outline-none focus:ring-2 focus:ring-sky-500/50 ${
+                  darkMode
+                    ? 'bg-[#121821] border-white/15 text-slate-100 placeholder:text-slate-500'
+                    : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400'
+                }`}
+              />
+              <input
+                type="tel"
+                required
+                value={newPhone}
+                onChange={(e) => setNewPhone(e.target.value)}
+                placeholder="+90 5xx xxx xx xx"
+                className={`min-h-[40px] px-3 rounded-lg border text-xs font-mono focus:outline-none focus:ring-2 focus:ring-sky-500/50 ${
+                  darkMode
+                    ? 'bg-[#121821] border-white/15 text-slate-100 placeholder:text-slate-500'
+                    : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400'
+                }`}
+              />
+              <select
+                value={newRelation}
+                onChange={(e) => setNewRelation(e.target.value)}
+                className={`min-h-[40px] px-3 rounded-lg border text-xs focus:outline-none focus:ring-2 focus:ring-sky-500/50 ${
+                  darkMode
+                    ? 'bg-[#121821] border-white/15 text-slate-100'
+                    : 'bg-white border-slate-300 text-slate-900'
+                }`}
+              >
+                <option value="Aile">Aile</option>
+                <option value="İş">İş</option>
+                <option value="Arkadaş">Arkadaş</option>
+                <option value="Araç">Araç / Servis</option>
+                <option value="Diğer">Diğer</option>
+              </select>
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                className="min-h-[38px] px-4 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>Rehbere Kaydet</span>
+              </button>
+            </div>
+          </form>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[320px] overflow-y-auto ts10-scroll pr-0.5">
           {contacts.map((c) => (
-            <button
+            <div
               key={c.id}
-              type="button"
-              onClick={() => onCall(c.name, c.phone)}
-              className={`flex items-center justify-between gap-3 rounded-xl border p-3.5 text-left transition-colors cursor-pointer ${
+              className={`flex items-center justify-between gap-2 rounded-xl border p-3 transition-colors ${
                 darkMode
                   ? 'bg-white/[0.03] border-white/[0.06] hover:bg-white/[0.08]'
                   : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
               }`}
             >
-              <div className="min-w-0">
-                <p className="truncate text-sm font-semibold">{c.name}</p>
-                <p className={`truncate text-xs ${muted}`}>
-                  {c.relation} · {c.phone}
-                </p>
-              </div>
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400">
-                <Phone className="h-4 w-4" />
-              </div>
-            </button>
+              <button
+                type="button"
+                onClick={() => onCall(c.name, c.phone)}
+                className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+              >
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400">
+                  <Phone className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold">{c.name}</p>
+                  <p className={`truncate text-xs font-mono ${muted}`}>
+                    {c.relation} · {c.phone}
+                  </p>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => onDeleteContact(c.id)}
+                className={`h-8 w-8 shrink-0 rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
+                  darkMode ? 'text-slate-500 hover:text-rose-400 hover:bg-rose-500/10' : 'text-slate-400 hover:text-rose-600 hover:bg-rose-50'
+                }`}
+                title={`${c.name} kişisini sil`}
+                aria-label={`${c.name} kişisini sil`}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
           ))}
         </div>
 

@@ -7,7 +7,8 @@ export type ScreenId =
   | 'phone'
   | 'climate'
   | 'vehicle'
-  | 'steering';
+  | 'steering'
+  | 'settings';
 
 export type NavCategory =
   | 'address'
@@ -197,4 +198,24 @@ export interface FuelEntry {
   fullTank: boolean;
 }
 
+export type GaugeStyle = 'oled' | 'classic' | 'sport' | 'hud';
 
+export type MapProvider = 'google' | 'vector';
+
+export type BluetoothDeviceType = 'audio' | 'obd' | 'phone' | 'other';
+
+export interface BluetoothDeviceEntry {
+  id: string;
+  name: string;
+  type: BluetoothDeviceType;
+  connected: boolean;
+  lastConnectedAt: string;
+}
+
+export type PermissionStatusKind = 'granted' | 'denied' | 'prompt' | 'unsupported';
+
+export interface PermissionStateSummary {
+  microphone: PermissionStatusKind;
+  geolocation: PermissionStatusKind;
+  contacts: PermissionStatusKind;
+}

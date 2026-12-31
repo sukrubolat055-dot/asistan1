@@ -391,6 +391,9 @@ export const RADARBOT_GOLD_INTENT =
   'intent://#Intent;package=com.vialsoft.radarbot_gold;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;end';
 export const RADARBOT_PLAY_STORE_URL =
   'https://play.google.com/store/apps/details?id=com.vialsoft.radarbot_free';
+export const PLAY_STORE_ANDROID_INTENT =
+  'intent://#Intent;package=com.android.vending;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;end';
+export const PLAY_STORE_WEB_URL = 'https://play.google.com/store';
 
 export const DTC_DESCRIPTIONS: Record<string, string> = {
   P0101: 'Hava Akış Sensörü (MAF) aralık/performans',

@@ -12,7 +12,19 @@
   body,
   #root {
     height: 100%;
+    height: 100dvh;
     font-family: var(--font-sans);
+    background-color: #020408;
+    overflow: hidden;
+  }
+
+  [data-perf="eco"] .backdrop-blur-md,
+  [data-perf="eco"] .backdrop-blur-sm {
+    backdrop-filter: none !important;
+  }
+
+  [data-perf="eco"] .blur-3xl {
+    opacity: 0.06 !important;
   }
 
   h1,

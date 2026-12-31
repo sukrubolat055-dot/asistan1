@@ -14,14 +14,19 @@ import {
   Pencil,
   Check,
 } from 'lucide-react';
-import type { NavCategory, NavDestination } from '../types/ts10';
+import type { MapProvider, NavCategory, NavDestination } from '../types/ts10';
 import { getExternalMapUrl } from '../data/ts10Data';
 import { AutomotiveMap } from './AutomotiveMap';
+import { GoogleMapEmbed } from './GoogleMapEmbed';
 
 interface NavigationViewProps {
   darkMode: boolean;
   destinations: NavDestination[];
   activeDestination: NavDestination | null;
+  mapProvider?: MapProvider;
+  userCoords?: { lat: number; lng: number } | null;
+  onChangeMapProvider?: (provider: MapProvider) => void;
+  onRequestLocation?: () => void;
   onSelectDestination: (dest: NavDestination) => void;
   onCustomNavigate: (query: string) => void;
   onSavePlaceAddress: (kind: 'home' | 'work', address: string) => void;
@@ -62,6 +67,10 @@ export const NavigationView: React.FC<NavigationViewProps> = ({
   darkMode,
   destinations,
   activeDestination,
+  mapProvider = 'google',
+  userCoords = null,
+  onChangeMapProvider,
+  onRequestLocation,
   onSelectDestination,
   onCustomNavigate,
   onSavePlaceAddress,
@@ -307,14 +316,56 @@ export const NavigationView: React.FC<NavigationViewProps> = ({
       </div>
 
       {/* Right: Interactive Map + Android External App Launchers */}
-      <div className={`lg:col-span-7 flex flex-col gap-4 rounded-2xl border p-4 ${surface}`}>
+      <div className={`lg:col-span-7 flex flex-col gap-3 rounded-2xl border p-4 ${surface}`}>
+        {onChangeMapProvider && (
+          <div className="flex items-center justify-between gap-2">
+            <span className={`text-xs font-semibold ${muted}`}>
+              {mapProvider === 'google' ? 'Google Maps Görünümü' : 'TS10 Vektör Harita'}
+            </span>
+            <div className={`flex items-center gap-1 p-0.5 rounded-lg ${darkMode ? 'bg-black/35' : 'bg-slate-100'}`}>
+              <button
+                type="button"
+                onClick={() => onChangeMapProvider('google')}
+                className={`h-7 px-2.5 rounded-md text-[11px] font-semibold cursor-pointer ${
+                  mapProvider === 'google'
+                    ? 'bg-sky-500 text-slate-950'
+                    : muted
+                }`}
+              >
+                Google Maps
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeMapProvider('vector')}
+                className={`h-7 px-2.5 rounded-md text-[11px] font-semibold cursor-pointer ${
+                  mapProvider === 'vector'
+                    ? 'bg-sky-500 text-slate-950'
+                    : muted
+                }`}
+              >
+                TS10 Harita
+              </button>
+            </div>
+          </div>
+        )}
         <div className="h-[340px] lg:h-[380px] w-full">
-          <AutomotiveMap
-            destination={activeDestination}
-            allDestinations={destinations}
-            onSelectDestination={onSelectDestination}
-            darkMode={darkMode}
-          />
+          {mapProvider === 'google' ? (
+            <GoogleMapEmbed
+              destination={activeDestination}
+              userCoords={userCoords}
+              darkMode={darkMode}
+              onRouteHome={homeDest ? () => onSelectDestination(homeDest) : undefined}
+              onRouteWork={workDest ? () => onSelectDestination(workDest) : undefined}
+              onRequestLocation={onRequestLocation}
+            />
+          ) : (
+            <AutomotiveMap
+              destination={activeDestination}
+              allDestinations={destinations}
+              onSelectDestination={onSelectDestination}
+              darkMode={darkMode}
+            />
+          )}
         </div>
 
         {activeDestination ? (
